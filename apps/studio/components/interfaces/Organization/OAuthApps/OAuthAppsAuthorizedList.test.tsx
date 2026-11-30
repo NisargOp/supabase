@@ -1,6 +1,6 @@
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { mockIntersectionObserver } from 'jsdom-testing-mocks'
+import { mockAnimationsApi, mockIntersectionObserver } from 'jsdom-testing-mocks'
 import merge from 'lodash/merge'
 import { HttpResponse } from 'msw'
 import { toast } from 'sonner'
@@ -28,6 +28,7 @@ vi.mock('common', async (importOriginal) => {
 let canRevoke = true
 
 mockIntersectionObserver()
+mockAnimationsApi()
 
 vi.mock('@/hooks/misc/useCheckPermissions', () => ({
   useAsyncCheckPermissions: (action: string) => ({
@@ -125,15 +126,14 @@ describe('OAuthAppsAuthorizedList', () => {
     customRender(<OAuthAppsAuthorizedList />)
 
     await openRowMenu('Vercel')
-    await userEvent.click(await screen.findByText('View grants'))
+    await userEvent.click(await screen.findByText('View access'))
 
-    expect(await screen.findByText('Member grants for Vercel')).toBeInTheDocument()
-    await userEvent.click(await screen.findByText('admin@example.com'))
+    expect(await screen.findByRole('dialog', { name: 'Access for Vercel' })).toBeInTheDocument()
 
-    expect(await screen.findByText('northwind-storefront, northwind-cms')).toBeInTheDocument()
-    expect(
-      await screen.findByText('database:read, database:write, projects:read')
-    ).toBeInTheDocument()
+    expect(await screen.findByText('northwind-storefront')).toBeInTheDocument()
+    expect(screen.getByText('northwindstorefront1')).toBeInTheDocument()
+    expect(screen.getByText('northwindcms1')).toBeInTheDocument()
+    expect(await screen.findByText('Database management')).toBeInTheDocument()
   })
 
   test('labels an organization-bound grant and reports it as covering all projects', async () => {
@@ -170,10 +170,88 @@ describe('OAuthAppsAuthorizedList', () => {
     customRender(<OAuthAppsAuthorizedList />)
 
     await openRowMenu('Vercel')
-    await userEvent.click(await screen.findByText('View grants'))
+    await userEvent.click(await screen.findByText('View access'))
 
-    expect(await screen.findByText('Organization-wide')).toBeInTheDocument()
-    expect(await screen.findByText(/All projects/)).toBeInTheDocument()
+    expect(await screen.findByText('Organization access')).toBeInTheDocument()
+    expect(await screen.findByText('All current and future projects.')).toBeInTheDocument()
+  })
+
+  test('keeps mixed grants scoped to their own projects and permissions', async () => {
+    addAPIMock({
+      path: '/platform/organizations/:slug/oauth/approvals',
+      method: 'get',
+      response: () => HttpResponse.json<OAuthApprovalsData>(createMockApprovals()),
+    })
+    const organizationGrant = createMockMemberGrant({
+      id: 'organization-grant',
+      attributes: { kind: 'organization_bound', user: null, projects: null },
+    })
+    organizationGrant.attributes.approved_scopes = ['database:read', 'database:write']
+    const memberGrant = createMockMemberGrant({ id: 'member-grant' })
+    memberGrant.attributes.approved_scopes = ['projects:read']
+    addAPIMock({
+      path: '/platform/organizations/:slug/oauth/approvals/:app_id/grants',
+      method: 'get',
+      response: () =>
+        HttpResponse.json<OAuthAppMemberGrantsData>(
+          createMockMemberGrants([organizationGrant, memberGrant])
+        ),
+    })
+    customRender(<OAuthAppsAuthorizedList />)
+    await openRowMenu('Vercel')
+    await userEvent.click(await screen.findByText('View access'))
+    const sheet = await screen.findByRole('dialog', { name: 'Access for Vercel' })
+    const memberItem = await within(sheet).findByRole('region', { name: /admin@example.com/ })
+    expect(within(memberItem).getByText('northwindstorefront1')).toBeInTheDocument()
+    expect(memberItem).toHaveTextContent('Read only')
+    expect(memberItem).not.toHaveTextContent('Database management')
+    expect(memberItem).not.toHaveTextContent('Run SQL as postgres')
+    expect(sheet).toHaveTextContent('All current and future projects.')
+    expect(sheet).toHaveTextContent('Run SQL as postgres and reset the database password')
+    expect(sheet).toHaveTextContent('Read and write')
+  })
+
+  test('distinguishes no selected projects from access to all projects', async () => {
+    addAPIMock({
+      path: '/platform/organizations/:slug/oauth/approvals',
+      method: 'get',
+      response: () => HttpResponse.json<OAuthApprovalsData>(createMockApprovals()),
+    })
+    const grant = createMockMemberGrant()
+    grant.attributes.projects = []
+    grant.attributes.approved_scopes = []
+    addAPIMock({
+      path: '/platform/organizations/:slug/oauth/approvals/:app_id/grants',
+      method: 'get',
+      response: () => HttpResponse.json<OAuthAppMemberGrantsData>(createMockMemberGrants([grant])),
+    })
+    customRender(<OAuthAppsAuthorizedList />)
+    await openRowMenu('Vercel')
+    await userEvent.click(await screen.findByText('View access'))
+    expect(await screen.findByText('No projects included.')).toBeInTheDocument()
+    expect(screen.getByText('No permissions granted.')).toBeInTheDocument()
+    expect(screen.queryByText('All current and future projects.')).not.toBeInTheDocument()
+  })
+
+  test('opens the existing revoke confirmation from the access sheet for admins', async () => {
+    addAPIMock({
+      path: '/platform/organizations/:slug/oauth/approvals',
+      method: 'get',
+      response: () => HttpResponse.json<OAuthApprovalsData>(createMockApprovals()),
+    })
+    addAPIMock({
+      path: '/platform/organizations/:slug/oauth/approvals/:app_id/grants',
+      method: 'get',
+      response: () => HttpResponse.json<OAuthAppMemberGrantsData>(createMockMemberGrants()),
+    })
+    customRender(<OAuthAppsAuthorizedList />)
+    await openRowMenu('Vercel')
+    await userEvent.click(await screen.findByText('View access'))
+    const sheet = await screen.findByRole('dialog', { name: 'Access for Vercel' })
+    await userEvent.click(within(sheet).getByRole('button', { name: 'Revoke access' }))
+    expect(
+      await screen.findByRole('dialog', { name: 'Revoke access for Vercel' })
+    ).toBeInTheDocument()
   })
 
   test('offers Revoke to admins on an active row', async () => {
@@ -191,7 +269,7 @@ describe('OAuthAppsAuthorizedList', () => {
     customRender(<OAuthAppsAuthorizedList />)
 
     await openRowMenu('Vercel')
-    expect(await screen.findByText('View grants')).toBeInTheDocument()
+    expect(await screen.findByText('View access')).toBeInTheDocument()
     expect(await screen.findByText('Revoke grants')).toBeInTheDocument()
   })
 
@@ -210,8 +288,11 @@ describe('OAuthAppsAuthorizedList', () => {
     customRender(<OAuthAppsAuthorizedList />)
 
     await openRowMenu('Vercel')
-    expect(await screen.findByText('View grants')).toBeInTheDocument()
+    expect(await screen.findByText('View access')).toBeInTheDocument()
     expect(screen.queryByText('Revoke grants')).not.toBeInTheDocument()
+    await userEvent.click(screen.getByText('View access'))
+    const sheet = await screen.findByRole('dialog', { name: 'Access for Vercel' })
+    expect(within(sheet).queryByRole('button', { name: 'Revoke access' })).not.toBeInTheDocument()
   })
 
   test('renders the revoke caveats and revokes on confirm', async () => {
@@ -228,7 +309,7 @@ describe('OAuthAppsAuthorizedList', () => {
     addAPIMock({
       path: '/platform/organizations/:slug/oauth/approvals/:app_id',
       method: 'delete',
-      response: () => new HttpResponse('', { status: 200 }),
+      response: () => HttpResponse.json({}),
     })
     customRender(<OAuthAppsAuthorizedList />)
 

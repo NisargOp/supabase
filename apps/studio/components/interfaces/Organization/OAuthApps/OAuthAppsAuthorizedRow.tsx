@@ -1,4 +1,4 @@
-import { LockIcon, MoreVerticalIcon, XIcon } from 'lucide-react'
+import { EyeIcon, MoreVerticalIcon, XIcon } from 'lucide-react'
 import { useRef, useState } from 'react'
 import {
   Button,
@@ -9,6 +9,7 @@ import {
   DropdownMenuItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
+  Sheet,
   TableCell,
   TableRow,
   Tooltip,
@@ -16,7 +17,7 @@ import {
   TooltipTrigger,
 } from 'ui'
 
-import { OAuthAppsMemberGrantsDialogContent } from './OAuthAppsMemberGrantsDialogContent'
+import { OAuthAppsGrantDetailsSheet } from './OAuthAppsGrantDetailsSheet'
 import { OAuthAppsRevokeDialogContent } from './OAuthAppsRevokeDialogContent'
 import { OAuthApproval, OAuthApprovalTarget } from '@/data/oauth-apps/oauth-apps-approvals-query'
 
@@ -33,6 +34,7 @@ export const OAuthAppsAuthorizedRow = ({
 }: OAuthAppsAuthorizedRowProps) => {
   const [isDialogOpen, setIsDialogOpen] = useState(false)
   const [dialogContent, setDialogContent] = useState<'grants' | 'revoke' | null>(null)
+  const AccessRoot = dialogContent === 'grants' ? Sheet : Dialog
   const menuTriggerRef = useRef<HTMLButtonElement | null>(null)
 
   return (
@@ -59,7 +61,7 @@ export const OAuthAppsAuthorizedRow = ({
       </TableCell>
       <TableCell>{getGrantTargetLabel(approval.attributes.target)}</TableCell>
       <TableCell className="text-right">
-        <Dialog
+        <AccessRoot
           open={isDialogOpen}
           onOpenChange={(open) => {
             setIsDialogOpen(open)
@@ -90,8 +92,8 @@ export const OAuthAppsAuthorizedRow = ({
             <DropdownMenuContent align="end" side="bottom" className="w-40">
               <DialogTrigger asChild>
                 <DropdownMenuItem className="gap-x-2" onClick={() => setDialogContent('grants')}>
-                  <LockIcon size={14} />
-                  View grants
+                  <EyeIcon size={14} />
+                  View access
                 </DropdownMenuItem>
               </DialogTrigger>
               <DropdownMenuSeparator />
@@ -106,8 +108,9 @@ export const OAuthAppsAuthorizedRow = ({
             </DropdownMenuContent>
           </DropdownMenu>
           {dialogContent === 'grants' && (
-            <OAuthAppsMemberGrantsDialogContent
+            <OAuthAppsGrantDetailsSheet
               approval={approval}
+              onRevoke={canRevoke ? () => setDialogContent('revoke') : undefined}
               onCloseAutoFocus={preventDefault}
             />
           )}
@@ -118,7 +121,7 @@ export const OAuthAppsAuthorizedRow = ({
               onCloseAutoFocus={preventDefault}
             />
           )}
-        </Dialog>
+        </AccessRoot>
       </TableCell>
     </TableRow>
   )
